@@ -52,14 +52,14 @@ void init_memory(struct memory* mem) {
 
 void reset_chip8(struct chip8* inst) {
     // reset registers
-    for (int i = 0; i < 16; i++) inst->reg[i] = 0x00;
+    memset(inst->reg, 0, sizeof(inst->reg));
     inst->reg_i = 0; inst->reg_dt = 0; inst->reg_st = 0;
 
     // reset stack
-    for (int i = 0; i < 16; i++) inst->stack[i] = 0x00;
+    memset(inst->stack, 0, sizeof(inst->stack));
 
     // reset video_buffer
-    for (int i = 0; i < 64*32; i++) inst->video_buffer[i] = 0x00;
+    memset(inst->video_buffer, 0, sizeof(inst->video_buffer));
 
     // reset pc
     inst->pc = 0x200;
