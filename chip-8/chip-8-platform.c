@@ -79,7 +79,7 @@ void init_platform() {
   freq = SDL_GetPerformanceFrequency();
 }
 
-#define SCALE 20
+#define SCALE 10
 
 void render_platform(uint32_t video_buffer[64][32]) {
     SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
