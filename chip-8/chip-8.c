@@ -3,7 +3,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
+#include "chip-8-platform.h"
+
+#define TARGET_FPS 60
+#define FRAME_TIME_MS (1000.0 / TARGET_FPS)
 #define MEMORY_SIZE 4096
 
 const uint8_t fontset[] = {
@@ -25,13 +30,19 @@ const uint8_t fontset[] = {
     0xF0, 0x80, 0xF0, 0x80, 0x80  // F
 };
 
+uint8_t randomByte() {
+  srand(time(NULL));
+
+  return (uint8_t)rand();
+}
+
 struct memory {
   uint8_t data[MEMORY_SIZE];
 };
 
 struct chip8 {
   struct memory *mem;
-  uint16_t reg[16];
+  uint8_t reg[16];
   uint16_t reg_i;
   uint8_t reg_dt; // reg delay timer
   uint8_t reg_st; // reg sound timer
@@ -41,7 +52,8 @@ struct chip8 {
   uint16_t pc;
   uint8_t sp;
 
-  uint32_t video_buffer[64 * 32];
+  uint32_t video_buffer[64][32];
+  uint8_t keyboard[16];
 };
 
 void init_memory(struct memory *mem) {
@@ -68,12 +80,15 @@ void chip8_reset(struct chip8 *inst) {
 }
 
 void chip8_cycle(struct chip8 *inst) {
-  int16_t instr =
+  uint16_t instr =
       (inst->mem->data[inst->pc] << 8) + inst->mem->data[inst->pc + 1];
 
   printf("executing instr: 0x%x => ", instr);
 
-  if (instr == 0x10e0) {
+  uint8_t vx = (instr & 0x0F00) >> 8;
+  uint8_t vy = (instr & 0x00F0) >> 4;
+
+  if (instr == 0x10E0) {
     // clear screen
     printf("clearing screen\n");
     memset(inst->video_buffer, 0, sizeof(inst->video_buffer));
@@ -96,7 +111,6 @@ void chip8_cycle(struct chip8 *inst) {
     inst->pc -= 2;
   } else if ((instr & 0xF000) == 0x3000) {
     // SE Vx, xx: skips next instruction if Vx == byte
-    uint8_t vx = (instr & 0x0F00) >> 8;
     uint8_t xx = instr & 0x00FF;
     printf("if reg[%x] == %x: skip\n", vx, xx);
     if (inst->reg[vx] == xx) {
@@ -104,7 +118,6 @@ void chip8_cycle(struct chip8 *inst) {
     }
   } else if ((instr & 0xF000) == 0x4000) {
     // SNE Vx, xx: skips next instruction if Vx != byte
-    uint8_t vx = (instr & 0x0F00) >> 8;
     uint8_t xx = instr & 0x00FF;
     printf("if reg[%x] != 0x%x: skip\n", vx, xx);
     if (inst->reg[vx] != xx) {
@@ -112,28 +125,22 @@ void chip8_cycle(struct chip8 *inst) {
     }
   } else if ((instr & 0xF000) == 0x5000) {
     // SE, vx, vy: skips next instruction if vx = vy
-    uint8_t vx = (instr & 0x0F00) >> 8;
-    uint8_t vy = (instr & 0x00F0) >> 4;
     printf("if reg[%x] == 0xreg[%x]: skip\n", vx, vy);
     if (inst->reg[vx] == inst->reg[vy]) {
       inst->pc += 2;
     }
   } else if ((instr & 0xF000) == 0x6000) {
     // LD vx, xx: puts xx into vx
-    uint8_t vx = (instr & 0x0F00) >> 8;
     uint8_t xx = instr & 0x00FF;
     printf("reg[%x] = 0x%x\n", vx, xx);
     inst->reg[vx] = xx;
   } else if ((instr & 0xF000) == 0x7000) {
     // ADD vx, xx: vx += xx
-    uint8_t vx = (instr & 0x0F00) >> 8;
     uint8_t xx = instr & 0x00FF;
     printf("reg[%x] += 0x%x\n", vx, xx);
     inst->reg[vx] += xx;
   } else if ((instr & 0xF000) == 0x8000) {
     uint8_t op = (instr & 0x000F);
-    uint8_t vx = (instr & 0x0F00) >> 8;
-    uint8_t vy = (instr & 0x00F0) >> 4;
     switch (op) {
     case 0:
       // LD vx, vy: vx = vy
@@ -184,11 +191,111 @@ void chip8_cycle(struct chip8 *inst) {
       break;
     }
   } else if ((instr & 0xF00F) == 0x9000) {
-    uint8_t vx = (instr & 0x0F00) >> 8;
-    uint8_t vy = (instr & 0x00F0) >> 4;
+    // SNE vx, vy
     printf("if reg[%x] != 0xreg[%x]: skip\n", vx, vy);
     if (inst->reg[vx] != inst->reg[vy]) {
       inst->pc += 2;
+    }
+  } else if ((instr & 0xF000) == 0xA000) {
+    // LD I, addr = I = addr
+    uint16_t addr = instr & 0x0FFF;
+    printf("VI = %x\n", addr);
+    inst->reg_i = addr;
+  } else if ((instr & 0xF000) == 0xB000) {
+    // JP V0, addr
+    uint16_t addr = instr & 0x0FFF;
+    printf("pc = %x + reg[0]\n", addr);
+    inst->pc = addr + inst->reg[0];
+    inst->pc -= 2;
+  } else if ((instr & 0xF000) == 0xC000) {
+    // RND Vx, byte
+    uint8_t kk = (instr & 0x00FF);
+    printf("reg[%x] = randomByte() & 0x%x\n", vx, kk);
+    inst->reg[vx] = randomByte() & kk;
+  } else if ((instr & 0xF000) == 0xD000) {
+    // DRW Vx, Vy, nibble
+    int x = inst->reg[vx];
+    int y = inst->reg[vy];
+    int n = instr & 0x000F;
+
+    printf("drawing @ %x, %x (n=%x)\n", x, y, n);
+
+    inst->reg[0xF] = 0;
+
+    for (int row = 0; row < n; row++) {
+      uint8_t sprite_row = inst->mem->data[inst->reg_i + row];
+      for (int col = 0; col < 8; col++) {
+        int old_pixel = inst->video_buffer[(x + col) % 64][(y + row) % 32];
+        int new_pixel = old_pixel;
+        if (sprite_row & (0x80 >> col))
+          new_pixel ^= 1;
+
+        inst->video_buffer[(x + col) % 64][(y + row) % 32] = new_pixel;
+
+        if (old_pixel == 1 && new_pixel == 0)
+          inst->reg[0xF] = 1;
+      }
+    }
+  } else if ((instr & 0xF0FF) == 0xE09E) {
+    // SKP Vx, skip if key at vx pressed
+    uint8_t x = inst->reg[vx];
+    printf("if %x pressed: skip\n", x);
+    if (inst->keyboard[x])
+      inst->pc += 2;
+  } else if ((instr & 0xF0FF) == 0xE0A1) {
+    // SKNP Vx, skip if key at vx is not pressed
+    uint8_t x = inst->reg[vx];
+    printf("if %x not pressed: skip\n", x);
+    if (!inst->keyboard[x])
+      inst->pc += 2;
+  } else if ((instr & 0xF0FF) == 0xF007) {
+    // LD Vx, DT
+    printf("reg[%x] == dt\n", vx);
+    inst->reg[vx] = inst->reg_dt;
+  } else if ((instr & 0xF0FF) == 0xF00A) {
+    // LD Vx, K: waiting for key press
+    printf("reg[%x] = waiting for key\n", vx);
+    int key_pressed = -1;
+    for (int k = 0; k < 16; k++)
+      if (inst->keyboard[k])
+        key_pressed = k;
+    if (key_pressed != -1)
+      inst->reg[vx] = key_pressed;
+    else
+      inst->pc -= 2;
+  } else if ((instr & 0xF0FF) == 0xF015) {
+    // LD DT, Vx
+    printf("dt = reg[%x]\n", vx);
+    inst->reg_dt = inst->reg[vx];
+  } else if ((instr & 0xF0FF) & 0xF018) {
+    // LD DS, Vx
+    printf("st = reg[%x]\n", vx);
+    inst->reg_st = inst->reg[vx];
+  } else if ((instr & 0xF0FF) & 0xF01E) {
+    // ADD I, Vx
+    printf("I += reg[%x]\n", vx);
+    inst->reg_i += inst->reg[vx];
+  } else if ((instr & 0xF0FF) == 0xF029) {
+    // LD F, Vx: Set I = location of sprite for digit Vx.
+    printf("I = reg[%x] * 5\n", vx);
+    inst->reg_i = inst->reg[vx] * 5;
+  } else if ((instr & 0xF0FF) == 0xF033) {
+    // LD B, Vx
+    printf("LD B, Vx(%x)\n", vx);
+    inst->mem->data[inst->reg_i] = inst->reg[vx] % 100;
+    inst->mem->data[inst->reg_i + 1] = inst->reg[vx] % 100;
+    inst->mem->data[inst->reg_i + 2] = inst->reg[vx] % 100;
+  } else if ((instr & 0xF0FF) == 0xF055) {
+    // LD [I], Vx
+    printf("mem[I] = reg[0] -> reg[%x]\n", vx);
+    for (int i = 0; i < vx; i++) {
+      inst->mem->data[inst->reg_i + i] = inst->reg[i];
+    }
+  } else if ((instr & 0xF0FF) == 0xF065) {
+    // LD Vx, [I]
+    printf("reg[0] -> reg[%x] = mem[I]\n", vx);
+    for (int i = 0; i < vx; i++) {
+      inst->reg[i] = inst->mem->data[inst->reg_i + i];
     }
   }
 
@@ -207,25 +314,40 @@ void print_memory(struct memory *mem, int address) {
 }
 
 int main() {
-  struct memory mem;
-  struct chip8 cpu;
+    struct memory mem;
+    struct chip8 cpu;
 
-  chip8_reset(&cpu);
-  init_memory(&mem);
+    chip8_reset(&cpu);
+    init_memory(&mem);
 
-  cpu.mem = &mem;
+    cpu.mem = &mem;
 
-  mem.data[0x200] = 0x60;
-  mem.data[0x201] = 0x41; // set v0 to 0x41;
+    FILE *fptr;
 
-  mem.data[0x202] = 0x10;
-  mem.data[0x203] = 0xE0; // clear screen
-  mem.data[0x204] = 0x00;
-  mem.data[0x205] = 0xEE; // ret
+    if (fopen_s(&fptr, "programs/octojam1title.ch8", "rb") != 0) {
+        printf("Failed to open ROM\n");
+        return 1;
+    }
 
-  for (int i = 0; i < 10; i++) {
-    chip8_cycle(&cpu);
-  }
+    size_t rom_size = fread(
+        &cpu.mem->data[0x200],
+        1,
+        sizeof(cpu.mem->data) - 0x200,
+        fptr
+    );
 
-  return 0;
+    fclose(fptr);
+
+    printf("Loaded %zu bytes\n", rom_size);
+
+    init_platform();
+
+    for (int i = 0; i < 100000; i++) {
+        poll_platform(cpu.keyboard, cpu.video_buffer, FRAME_TIME_MS);
+        chip8_cycle(&cpu);
+    }
+
+    quit_platform();
+
+    return 0;
 }
