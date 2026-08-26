@@ -1,4 +1,5 @@
 #include <assert.h>
+#include <corecrt_search.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -8,7 +9,7 @@
 #include "chip-8-platform.h"
 
 #define TARGET_FPS 60
-#define FRAME_TIME_MS (1000.0 / TARGET_FPS)
+#define FRAME_TIME_NS (1000000000ULL / TARGET_FPS)
 #define MEMORY_SIZE 4096
 
 const uint8_t fontset[] = {
@@ -30,11 +31,7 @@ const uint8_t fontset[] = {
     0xF0, 0x80, 0xF0, 0x80, 0x80  // F
 };
 
-uint8_t randomByte() {
-  srand(time(NULL));
-
-  return (uint8_t)rand();
-}
+uint8_t randomByte() { return (uint8_t)(rand() & 0xFF); }
 
 struct memory {
   uint8_t data[MEMORY_SIZE];
@@ -81,14 +78,15 @@ void chip8_reset(struct chip8 *inst) {
 
 void chip8_cycle(struct chip8 *inst) {
   uint16_t instr =
-      (inst->mem->data[inst->pc] << 8) + inst->mem->data[inst->pc + 1];
+      (inst->mem->data[inst->pc] << 8) | inst->mem->data[inst->pc + 1];
 
-  printf("executing instr: 0x%x => ", instr);
+  printf("[pc = %x] executing instr: 0x%x => ", inst->pc, instr);
 
   uint8_t vx = (instr & 0x0F00) >> 8;
   uint8_t vy = (instr & 0x00F0) >> 4;
+  uint8_t xx = instr & 0x00FF;
 
-  if (instr == 0x10E0) {
+  if (instr == 0x00E0) {
     // clear screen
     printf("clearing screen\n");
     memset(inst->video_buffer, 0, sizeof(inst->video_buffer));
@@ -111,19 +109,17 @@ void chip8_cycle(struct chip8 *inst) {
     inst->pc -= 2;
   } else if ((instr & 0xF000) == 0x3000) {
     // SE Vx, xx: skips next instruction if Vx == byte
-    uint8_t xx = instr & 0x00FF;
     printf("if reg[%x] == %x: skip\n", vx, xx);
     if (inst->reg[vx] == xx) {
       inst->pc += 2;
     }
   } else if ((instr & 0xF000) == 0x4000) {
     // SNE Vx, xx: skips next instruction if Vx != byte
-    uint8_t xx = instr & 0x00FF;
     printf("if reg[%x] != 0x%x: skip\n", vx, xx);
     if (inst->reg[vx] != xx) {
       inst->pc += 2;
     }
-  } else if ((instr & 0xF000) == 0x5000) {
+  } else if ((instr & 0xF00F) == 0x5000) {
     // SE, vx, vy: skips next instruction if vx = vy
     printf("if reg[%x] == 0xreg[%x]: skip\n", vx, vy);
     if (inst->reg[vx] == inst->reg[vy]) {
@@ -131,12 +127,10 @@ void chip8_cycle(struct chip8 *inst) {
     }
   } else if ((instr & 0xF000) == 0x6000) {
     // LD vx, xx: puts xx into vx
-    uint8_t xx = instr & 0x00FF;
     printf("reg[%x] = 0x%x\n", vx, xx);
     inst->reg[vx] = xx;
   } else if ((instr & 0xF000) == 0x7000) {
     // ADD vx, xx: vx += xx
-    uint8_t xx = instr & 0x00FF;
     printf("reg[%x] += 0x%x\n", vx, xx);
     inst->reg[vx] += xx;
   } else if ((instr & 0xF000) == 0x8000) {
@@ -161,32 +155,38 @@ void chip8_cycle(struct chip8 *inst) {
       // XOR vx, vy; vx = vx ^ vy
       printf("reg[%x] = reg[%x] ^ reg[%x]\n", vx, vx, vy);
       inst->reg[vx] ^= inst->reg[vy];
+      break;
     case 4:
       // ADD vx, vy; vx = vx + vy
       printf("reg[%x] = reg[%x] + reg[%x]\n", vx, vx, vy);
       uint16_t res = inst->reg[vx] + inst->reg[vy];
       inst->reg[0xF] = res > 0xFF;
       inst->reg[vx] = res & 0xFF;
+      break;
     case 5:
       // SUB vx, vy
       printf("reg[%x] = reg[%x] - reg[%x]\n", vx, vx, vy);
       inst->reg[0xF] = inst->reg[vx] > inst->reg[vy];
       inst->reg[vx] -= inst->reg[vy];
+      break;
     case 6:
       // SHR vx {, vy} // idk whats vy for
       printf("reg[%x] >> 1\n", vx);
       inst->reg[0xF] = inst->reg[vx] & 1;
       inst->reg[vx] >>= 1;
+      break;
     case 7:
       // SUB vx, vy
       printf("reg[%x] = reg[%x] - reg[%x]\n", vx, vy, vx);
       inst->reg[0xF] = inst->reg[vy] > inst->reg[vx];
       inst->reg[vx] = inst->reg[vy] - inst->reg[vx];
+      break;
     case 0xE:
       // SHL vx {, vy} // idk whats vy for
       printf("reg[%x] << 1\n", vx);
       inst->reg[0xF] = inst->reg[vx] >> 7;
       inst->reg[vx] <<= 1;
+      break;
     default:
       break;
     }
@@ -209,9 +209,8 @@ void chip8_cycle(struct chip8 *inst) {
     inst->pc -= 2;
   } else if ((instr & 0xF000) == 0xC000) {
     // RND Vx, byte
-    uint8_t kk = (instr & 0x00FF);
-    printf("reg[%x] = randomByte() & 0x%x\n", vx, kk);
-    inst->reg[vx] = randomByte() & kk;
+    printf("reg[%x] = randomByte() & 0x%x\n", vx, xx);
+    inst->reg[vx] = randomByte() & xx;
   } else if ((instr & 0xF000) == 0xD000) {
     // DRW Vx, Vy, nibble
     int x = inst->reg[vx];
@@ -267,11 +266,11 @@ void chip8_cycle(struct chip8 *inst) {
     // LD DT, Vx
     printf("dt = reg[%x]\n", vx);
     inst->reg_dt = inst->reg[vx];
-  } else if ((instr & 0xF0FF) & 0xF018) {
+  } else if ((instr & 0xF0FF) == 0xF018) {
     // LD DS, Vx
     printf("st = reg[%x]\n", vx);
     inst->reg_st = inst->reg[vx];
-  } else if ((instr & 0xF0FF) & 0xF01E) {
+  } else if ((instr & 0xF0FF) == 0xF01E) {
     // ADD I, Vx
     printf("I += reg[%x]\n", vx);
     inst->reg_i += inst->reg[vx];
@@ -282,21 +281,24 @@ void chip8_cycle(struct chip8 *inst) {
   } else if ((instr & 0xF0FF) == 0xF033) {
     // LD B, Vx
     printf("LD B, Vx(%x)\n", vx);
-    inst->mem->data[inst->reg_i] = inst->reg[vx] % 100;
-    inst->mem->data[inst->reg_i + 1] = inst->reg[vx] % 100;
-    inst->mem->data[inst->reg_i + 2] = inst->reg[vx] % 100;
+    inst->mem->data[inst->reg_i] = inst->reg[vx] / 100;
+    inst->mem->data[inst->reg_i + 1] = (inst->reg[vx] / 10) % 10;
+    inst->mem->data[inst->reg_i + 2] = inst->reg[vx] % 10;
   } else if ((instr & 0xF0FF) == 0xF055) {
     // LD [I], Vx
     printf("mem[I] = reg[0] -> reg[%x]\n", vx);
-    for (int i = 0; i < vx; i++) {
+    for (int i = 0; i <= vx; i++) {
       inst->mem->data[inst->reg_i + i] = inst->reg[i];
     }
   } else if ((instr & 0xF0FF) == 0xF065) {
     // LD Vx, [I]
     printf("reg[0] -> reg[%x] = mem[I]\n", vx);
-    for (int i = 0; i < vx; i++) {
+    for (int i = 0; i <= vx; i++) {
       inst->reg[i] = inst->mem->data[inst->reg_i + i];
     }
+  } else {
+    printf("error: unknown instruction\n");
+    // exit(1);
   }
 
   inst->pc += 2;
@@ -314,40 +316,39 @@ void print_memory(struct memory *mem, int address) {
 }
 
 int main() {
-    struct memory mem;
-    struct chip8 cpu;
+  srand((unsigned)time(NULL));
+  struct memory mem;
+  struct chip8 cpu;
 
-    chip8_reset(&cpu);
-    init_memory(&mem);
+  chip8_reset(&cpu);
+  init_memory(&mem);
 
-    cpu.mem = &mem;
+  cpu.mem = &mem;
 
-    FILE *fptr;
+  FILE *fptr;
 
-    if (fopen_s(&fptr, "programs/octojam1title.ch8", "rb") != 0) {
-        printf("Failed to open ROM\n");
-        return 1;
+  if (fopen_s(&fptr, "programs/Pong2.ch8", "rb") != 0) {
+    printf("Failed to open ROM\n");
+    return 1;
+  }
+
+  size_t rom_size =
+      fread(&cpu.mem->data[0x200], 1, sizeof(cpu.mem->data) - 0x200, fptr);
+
+  fclose(fptr);
+
+  printf("Loaded %zu bytes\n", rom_size);
+
+  init_platform();
+
+  for (int i = 0; i < 100000; i++) {
+    if (poll_platform(cpu.keyboard, cpu.video_buffer, FRAME_TIME_NS)) {
+      exit(0);
     }
+    chip8_cycle(&cpu);
+  }
 
-    size_t rom_size = fread(
-        &cpu.mem->data[0x200],
-        1,
-        sizeof(cpu.mem->data) - 0x200,
-        fptr
-    );
+  quit_platform();
 
-    fclose(fptr);
-
-    printf("Loaded %zu bytes\n", rom_size);
-
-    init_platform();
-
-    for (int i = 0; i < 100000; i++) {
-        poll_platform(cpu.keyboard, cpu.video_buffer, FRAME_TIME_MS);
-        chip8_cycle(&cpu);
-    }
-
-    quit_platform();
-
-    return 0;
+  return 0;
 }

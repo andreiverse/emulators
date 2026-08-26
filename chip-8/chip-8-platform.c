@@ -105,12 +105,13 @@ void render_platform(uint32_t video_buffer[64][32]) {
     SDL_RenderPresent(renderer);
 }
 
-void poll_platform(int keyboard[16], uint32_t video_buffer[64][32], double frame_time) {
+int poll_platform(int keyboard[16], uint32_t video_buffer[64][32], unsigned frame_time) {
   SDL_Event event;
 
   while (SDL_PollEvent(&event)) {
     if (event.type == SDL_EVENT_QUIT) {
       quit_platform();
+      return 1;
     }
 
     if (event.type == SDL_EVENT_KEY_DOWN) {
@@ -125,9 +126,6 @@ void poll_platform(int keyboard[16], uint32_t video_buffer[64][32], double frame
   }
 
   render_platform(video_buffer);
-
-
-  SDL_RenderPresent(renderer);
 
   Uint64 frame_end_ticks = SDL_GetPerformanceCounter();
   Uint64 elapsed_ticks = frame_end_ticks - frame_start_ticks;
@@ -145,4 +143,6 @@ void poll_platform(int keyboard[16], uint32_t video_buffer[64][32], double frame
 
   // Update the timestamp baseline for the next frame
   frame_start_ticks = SDL_GetPerformanceCounter();
+
+  return 0;
 }
