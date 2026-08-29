@@ -166,7 +166,7 @@ void chip8_cycle(struct chip8 *inst) {
     case 5:
       // SUB vx, vy
       printf("reg[%x] = reg[%x] - reg[%x]\n", vx, vx, vy);
-      inst->reg[0xF] = inst->reg[vx] > inst->reg[vy];
+      inst->reg[0xF] = inst->reg[vx] >= inst->reg[vy];
       inst->reg[vx] -= inst->reg[vy];
       break;
     case 6:
@@ -176,9 +176,9 @@ void chip8_cycle(struct chip8 *inst) {
       inst->reg[vx] >>= 1;
       break;
     case 7:
-      // SUB vx, vy
+      // SUBN vx, vy
       printf("reg[%x] = reg[%x] - reg[%x]\n", vx, vy, vx);
-      inst->reg[0xF] = inst->reg[vy] > inst->reg[vx];
+      inst->reg[0xF] = inst->reg[vy] >= inst->reg[vx];
       inst->reg[vx] = inst->reg[vy] - inst->reg[vx];
       break;
     case 0xE:
@@ -302,11 +302,6 @@ void chip8_cycle(struct chip8 *inst) {
   }
 
   inst->pc += 2;
-
-  if (inst->reg_dt > 0)
-    inst->reg_dt--;
-  if (inst->reg_st > 0)
-    inst->reg_st--;
 }
 
 void print_memory(struct memory *mem, int address) {
@@ -327,7 +322,7 @@ int main() {
 
   FILE *fptr;
 
-  if (fopen_s(&fptr, "programs/Pong2.ch8", "rb") != 0) {
+  if (fopen_s(&fptr, "flightrunner.ch8", "rb") != 0) {
     printf("Failed to open ROM\n");
     return 1;
   }
@@ -341,11 +336,22 @@ int main() {
 
   init_platform();
 
-  for (int i = 0; i < 100000; i++) {
+  for (;;) {
     if (poll_platform(cpu.keyboard, cpu.video_buffer, FRAME_TIME_NS)) {
-      exit(0);
+      break;
     }
-    chip8_cycle(&cpu);
+    
+    // CPU runs faster than the 60Hz timer. 
+    // Usually around 10-15 instructions per frame (600-900Hz).
+    for (int i = 0; i < 10; i++) {
+        chip8_cycle(&cpu);
+    }
+    
+    // Timers decrement at 60Hz
+    if (cpu.reg_dt > 0)
+      cpu.reg_dt--;
+    if (cpu.reg_st > 0)
+      cpu.reg_st--;
   }
 
   quit_platform();

@@ -1,7 +1,6 @@
 #include "SDL3/SDL_error.h"
 #include "SDL3/SDL_events.h"
 #include "SDL3/SDL_init.h"
-#include "SDL3/SDL_oldnames.h"
 #include "SDL3/SDL_render.h"
 #include "SDL3/SDL_timer.h"
 #include "SDL3/SDL_video.h"
@@ -105,7 +104,7 @@ void render_platform(uint32_t video_buffer[64][32]) {
     SDL_RenderPresent(renderer);
 }
 
-int poll_platform(int keyboard[16], uint32_t video_buffer[64][32], unsigned frame_time) {
+int poll_platform(uint8_t keyboard[16], uint32_t video_buffer[64][32], unsigned frame_time) {
   SDL_Event event;
 
   while (SDL_PollEvent(&event)) {
@@ -116,12 +115,12 @@ int poll_platform(int keyboard[16], uint32_t video_buffer[64][32], unsigned fram
 
     if (event.type == SDL_EVENT_KEY_DOWN) {
       int chip8key = key_to_chip8(event.key.key);
-      keyboard[chip8key] = 1;
+      if (chip8key != -1) keyboard[chip8key] = 1;
     }
 
     if (event.type == SDL_EVENT_KEY_UP) {
       int chip8key = key_to_chip8(event.key.key);
-      keyboard[chip8key] = 0;
+      if (chip8key != -1) keyboard[chip8key] = 0;
     }
   }
 
